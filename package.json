@@ -1,0 +1,21 @@
+{
+  "name": "is-ve-isci-marketplace",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Cok kategorili freelance ve hizmet pazaryeri platformu (Fiverr + Upwork + Bionluk + Armut)",
+  "scripts": {
+    "dev:api": "pnpm --filter @marketplace/api dev",
+    "dev:web": "pnpm --filter @marketplace/web dev",
+    "dev:admin": "pnpm --filter @marketplace/admin dev",
+    "build": "pnpm -r build",
+    "test:api": "pnpm --filter @marketplace/api test",
+    "test": "pnpm -r test",
+    "db:migrate": "pnpm --filter @marketplace/api db:migrate",
+    "db:seed": "pnpm --filter @marketplace/api db:seed",
+    "lint": "pnpm -r lint"
+  },
+  "engines": {
+    "node": ">=20.0.0",
+    "pnpm": ">=9.0.0"
+  }
+}
