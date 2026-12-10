@@ -23,6 +23,7 @@ interface LocationPickerProps {
   onDistrictChange?: (district: string) => void;
   allowAll?: boolean;
   compact?: boolean;
+  allowGps?: boolean;
 }
 
 export function LocationPicker({
@@ -32,6 +33,7 @@ export function LocationPicker({
   onDistrictChange,
   allowAll = false,
   compact = false,
+  allowGps = true,
 }: LocationPickerProps) {
   const [locating, setLocating] = useState(false);
   const [gpsError, setGpsError] = useState('');
@@ -87,6 +89,7 @@ export function LocationPicker({
         <div className="relative flex-1 min-w-[140px]">
           <MapPin className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#059669]" />
           <select
+            aria-label="Şehir"
             value={city}
             onChange={(e) => onCityChange(e.target.value)}
             className="w-full rounded-xl border border-[#E2E8F0] bg-white pl-8 pr-3 py-2 text-xs font-medium"
@@ -105,6 +108,7 @@ export function LocationPicker({
         {onDistrictChange && (
           <input
             type="text"
+            aria-label="İlçe"
             value={district || ''}
             onChange={(e) => onDistrictChange(e.target.value)}
             placeholder="İlçe (opsiyonel)"
@@ -112,7 +116,7 @@ export function LocationPicker({
           />
         )}
 
-        <button
+        {allowGps && <button
           type="button"
           onClick={handleDetectGps}
           disabled={locating}
@@ -120,7 +124,7 @@ export function LocationPicker({
         >
           <LocateFixed className="h-3.5 w-3.5" />
           {locating ? 'Konum Alınıyor...' : 'Konumumu Bul (GPS)'}
-        </button>
+        </button>}
       </div>
       {gpsError && <p className="text-[11px] font-medium text-red-600">{gpsError}</p>}
     </div>

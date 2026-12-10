@@ -1,10 +1,11 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Navbar } from '@/components/Navbar';
 import { Footer } from '@/components/Footer';
 import { apiFetch, setTokens } from '@/lib/api';
+import { allowedLoginDestination } from '@/lib/request-draft';
 import { useI18n } from '@/lib/i18n';
 
 export default function LoginPage() {
@@ -13,6 +14,8 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [ready, setReady] = useState(false);
+  useEffect(() => setReady(true), []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -24,7 +27,7 @@ export default function LoginPage() {
         body: JSON.stringify({ identifier, password }),
       });
       setTokens(res.accessToken, res.refreshToken);
-      window.location.href = '/musteri';
+      window.location.replace(allowedLoginDestination(new URLSearchParams(window.location.search).get('next')));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Giriş başarısız.');
     } finally {
@@ -78,7 +81,7 @@ export default function LoginPage() {
 
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || !ready}
               className="w-full rounded-xl bg-[#059669] py-3 text-sm font-bold text-white hover:bg-[#059669] disabled:opacity-50 transition-colors"
             >
               {loading ? 'Giriş yapılıyor...' : 'Giriş Yap'}

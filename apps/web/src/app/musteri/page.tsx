@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -18,6 +18,7 @@ import { Navbar } from '@/components/Navbar';
 import { Footer } from '@/components/Footer';
 import { LocationPicker } from '@/components/LocationPicker';
 import { apiFetch, getToken } from '@/lib/api';
+import { allowedLoginDestination, clearIntentDraft, PROJECT_CONTINUATION, readIntentDraft, REQUEST_CONTINUATION } from '@/lib/request-draft';
 import { useI18n } from '@/lib/i18n';
 
 interface OrderItem {
@@ -64,6 +65,8 @@ interface MyRequest {
 interface Category {
   id: string;
   name: string;
+  categoryType?: 'DIGITAL' | 'PHYSICAL';
+  children?: Category[];
 }
 
 interface FavoriteRow {
@@ -73,6 +76,10 @@ interface FavoriteRow {
   providerUsername: string;
 }
 
+function flattenCategories(cats: Category[]): Category[] {
+  return cats.flatMap((category) => [category, ...flattenCategories(category.children ?? [])]);
+}
+
 export default function CustomerDashboardPage() {
   const { t, formatPrice } = useI18n();
   const [orders, setOrders] = useState<OrderItem[]>([]);
@@ -80,7 +87,11 @@ export default function CustomerDashboardPage() {
   const [myRequests, setMyRequests] = useState<MyRequest[]>([]);
   const [favorites, setFavorites] = useState<FavoriteRow[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
+  const localCategories = flattenCategories(categories).filter((c) => c.categoryType === 'PHYSICAL');
   const [tab, setTab] = useState<'ORDERS' | 'MY_PROJECTS' | 'MY_REQUESTS' | 'FAVORITES' | 'NEW_PROJECT' | 'NEW_REQUEST' | 'PROFILE'>('ORDERS');
+  const requestSubmit = useRef(false);
+  const requestKey = useRef<string | null>(null);
+  const [publishing, setPublishing] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [checkoutMode, setCheckoutMode] = useState('DISABLED');
 
@@ -115,10 +126,7 @@ export default function CustomerDashboardPage() {
   });
 
   const load = async () => {
-    if (!getToken()) {
-      window.location.href = '/giris';
-      return;
-    }
+    if (!getToken()) return;
     try {
       const [ords, projs, reqs, cats, me, favs, checkout] = await Promise.all([
         apiFetch<OrderItem[]>('/orders/me'),
@@ -143,8 +151,9 @@ export default function CustomerDashboardPage() {
         });
       }
       if (cats.length > 0) {
-        setProjForm((f) => ({ ...f, categoryId: f.categoryId || cats[0].id }));
-        setReqForm((f) => ({ ...f, categoryId: f.categoryId || cats[0].id }));
+        setProjForm((f) => ({ ...f, categoryId: flattenCategories(cats).some((c) => c.id === f.categoryId) ? f.categoryId : cats[0].id }));
+        const available = flattenCategories(cats).filter((c) => c.categoryType === 'PHYSICAL');
+        setReqForm((f) => ({ ...f, categoryId: available.some((c) => c.id === f.categoryId) ? f.categoryId : '' }));
       }
     } catch (err) {
       setFeedback(err instanceof Error ? err.message : 'Veriler yüklenemedi.');
@@ -152,8 +161,24 @@ export default function CustomerDashboardPage() {
   };
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const kind = params.get('taslak');
+    if (!getToken()) {
+      const next = allowedLoginDestination(kind === 'talep' ? REQUEST_CONTINUATION : kind === 'proje' ? PROJECT_CONTINUATION : null);
+      window.location.replace('/giris' + (next === '/musteri' ? '' : '?next=' + encodeURIComponent(next)));
+      return;
+    }
+    const draft = readIntentDraft(kind);
+    if (draft?.kind === 'talep') {
+      setReqForm({ categoryId: draft.categoryId, title: draft.title, description: draft.description, city: draft.city, district: draft.district });
+      requestKey.current = draft.key;
+      setTab('NEW_REQUEST');
+    } else if (draft?.kind === 'proje') {
+      setProjForm((f) => ({ ...f, categoryId: draft.categoryId, title: draft.title, description: draft.description }));
+      setTab('NEW_PROJECT');
+    } else if (kind) setFeedback('Taslağın süresi doldu veya bu sekmede bulunamadı.');
     load();
-    const id = new URLSearchParams(window.location.search).get('odemeTest');
+    const id = params.get('odemeTest');
     if (id && /^[0-9a-f-]{36}$/i.test(id)) {
       apiFetch<{ phase: string }>(`/orders/${id}/checkout`)
         .then(({ phase }) => setFeedback(
@@ -274,6 +299,8 @@ export default function CustomerDashboardPage() {
     e.preventDefault();
     try {
       await apiFetch('/projects', { method: 'POST', body: JSON.stringify(projForm) });
+      clearIntentDraft();
+      if (window.location.search.includes('taslak=')) window.history.replaceState(null, '', '/musteri');
       setFeedback('Proje ilanı yayınlandı! Uzmanlar teklif gönderebilir.');
       setProjForm({ ...projForm, title: '', description: '' });
       setTab('MY_PROJECTS');
@@ -285,17 +312,27 @@ export default function CustomerDashboardPage() {
 
   const handleCreateRequest = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (requestSubmit.current) return;
+    requestSubmit.current = true;
+    setPublishing(true);
+    requestKey.current ??= crypto.randomUUID();
     try {
       const res = await apiFetch<{ matchedCount: number }>('/requests', {
         method: 'POST',
-        body: JSON.stringify(reqForm),
+        body: JSON.stringify({ ...reqForm, clientRequestId: requestKey.current }),
       });
+      requestKey.current = null;
+      clearIntentDraft();
+      if (window.location.search.includes('taslak=')) window.history.replaceState(null, '', '/musteri');
       setFeedback(`Hizmet talebiniz yayınlandı! Bölgenizde ${res.matchedCount} uzman ile eşleştirildi.`);
       setReqForm({ ...reqForm, title: '', description: '' });
       setTab('MY_REQUESTS');
       load();
     } catch (err) {
       setFeedback(err instanceof Error ? err.message : 'Talep oluşturulamadı.');
+    } finally {
+      requestSubmit.current = false;
+      setPublishing(false);
     }
   };
 
@@ -740,7 +777,7 @@ export default function CustomerDashboardPage() {
                     <div className="text-xs font-bold uppercase text-[#64748B]">
                       Eşleşen Uzmanlar & Teklifler ({r.matches.length})
                     </div>
-                    {r.matches.map((m) => (
+                    {[...r.matches].sort((a,b) => Number(a.match.quotedPrice ?? Infinity) - Number(b.match.quotedPrice ?? Infinity)).map((m) => (
                       <div
                         key={m.match.id}
                         className="flex items-center justify-between rounded-xl bg-[#F8FAFC] p-4"
@@ -750,7 +787,7 @@ export default function CustomerDashboardPage() {
                             {m.providerName} (★ {m.providerRating})
                           </div>
                           <div className="text-xs text-[#475569]">
-                            {m.match.message || 'Uzman henüz fiyat teklifi göndermedi.'}
+                            {m.match.message || 'Uzman henüz fiyat teklifi göndermedi.'}{m.match.estimatedDays != null && <> · {m.match.estimatedDays} gün</>}
                           </div>
                         </div>
                         {m.match.quotedPrice && r.status !== 'ASSIGNED' && (
@@ -786,7 +823,7 @@ export default function CustomerDashboardPage() {
               onChange={(e) => setProjForm({ ...projForm, categoryId: e.target.value })}
               className="w-full rounded-xl border border-[#E2E8F0] px-3 py-2.5 text-sm"
             >
-              {categories.map((c) => (
+              {flattenCategories(categories).map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}
                 </option>
@@ -840,11 +877,13 @@ export default function CustomerDashboardPage() {
           >
             <h2 className="text-lg font-bold">Yerel Hizmet Talebi (Armut Modeli)</h2>
             <select
+              aria-label="Hizmet kategorisi"
               value={reqForm.categoryId}
               onChange={(e) => setReqForm({ ...reqForm, categoryId: e.target.value })}
               className="w-full rounded-xl border border-[#E2E8F0] px-3 py-2.5 text-sm"
             >
-              {categories.map((c) => (
+              <option value="">Kategori seçin</option>
+              {localCategories.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}
                 </option>
@@ -860,7 +899,7 @@ export default function CustomerDashboardPage() {
             />
             <LocationPicker
               city={reqForm.city}
-              onCityChange={(c) => setReqForm((f) => ({ ...f, city: c }))}
+              onCityChange={(c) => setReqForm((f) => ({ ...f, city: c, district: '' }))}
               district={reqForm.district}
               onDistrictChange={(d) => setReqForm((f) => ({ ...f, district: d }))}
             />
@@ -874,9 +913,10 @@ export default function CustomerDashboardPage() {
             />
             <button
               type="submit"
-              className="rounded-xl bg-[#4F46E5] px-6 py-3 text-sm font-bold text-white"
+              disabled={publishing || !reqForm.categoryId || !reqForm.city}
+              className="rounded-xl bg-[#4F46E5] px-6 py-3 text-sm font-bold text-white disabled:opacity-60"
             >
-              Uzmanlarla Eşleştir
+              {publishing ? 'Yayınlanıyor…' : 'Uzmanlarla Eşleştir'}
             </button>
           </form>
         )}

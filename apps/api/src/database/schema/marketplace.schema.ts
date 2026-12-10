@@ -185,6 +185,7 @@ export const serviceRequests = pgTable(
     categoryId: uuid('category_id')
       .notNull()
       .references(() => categories.id, { onDelete: 'restrict' }),
+    clientRequestId: uuid('client_request_id'),
     title: varchar('title', { length: 180 }).notNull(),
     description: text('description').notNull(),
     city: varchar('city', { length: 100 }).notNull(),
@@ -196,7 +197,8 @@ export const serviceRequests = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },
-  (table) => [index('service_requests_city_cat_idx').on(table.city, table.categoryId, table.status)],
+  (table) => [index('service_requests_city_cat_idx').on(table.city, table.categoryId, table.status),
+    uniqueIndex('service_requests_customer_client_idx').on(table.customerId, table.clientRequestId)],
 );
 
 export const requestMatches = pgTable(

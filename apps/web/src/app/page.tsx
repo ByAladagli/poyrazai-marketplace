@@ -31,6 +31,8 @@ import { Navbar } from '@/components/Navbar';
 import { Footer } from '@/components/Footer';
 import { SponsoredProfiles } from '@/components/SponsorProfiles';
 import { ServiceCard } from '@/components/ServiceCard';
+import { LocationPicker } from '@/components/LocationPicker';
+import { PROJECT_CONTINUATION, REQUEST_CONTINUATION, saveIntentDraft } from '@/lib/request-draft';
 import { apiFetch } from '@/lib/api';
 import { useI18n } from '@/lib/i18n';
 import { useSiteContent } from '@/lib/site-content';
@@ -89,6 +91,7 @@ interface ProviderCard {
 interface AiIntentResult {
   recommendedModel: 'SERVICE_REQUEST' | 'PROJECT_PROPOSAL';
   categoryName: string;
+  categoryId: string | null;
   detectedCity: string | null;
   suggestedBudgetMin: string;
   suggestedBudgetMax: string;
@@ -133,6 +136,10 @@ export default function HomePage() {
   const [showAllCats, setShowAllCats] = useState(false);
   const [activeMode, setActiveMode] = useState<'SERVICE' | 'PROJECT' | 'REQUEST'>('SERVICE');
   const [aiResult, setAiResult] = useState<AiIntentResult | null>(null);
+  const [draftCity, setDraftCity] = useState('');
+  const [draftDistrict, setDraftDistrict] = useState('');
+  const [analyzedQuery, setAnalyzedQuery] = useState('');
+  const [draftError, setDraftError] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
   const [loading, setLoading] = useState(true);
 
@@ -167,13 +174,19 @@ export default function HomePage() {
       return;
     }
     if (!query.trim()) return;
+    const prompt = query.trim().slice(0, 2000);
+    setDraftError('');
+    setAiResult(null);
     setAiLoading(true);
     try {
       const parsed = await apiFetch<AiIntentResult>('/ai/parse-intent', {
         method: 'POST',
-        body: JSON.stringify({ prompt: query }),
+        body: JSON.stringify({ prompt }),
       });
       setAiResult(parsed);
+      setAnalyzedQuery(prompt);
+      setDraftCity(parsed.detectedCity || '');
+      setDraftDistrict('');
     } catch {
       setAiResult(null);
     } finally {
@@ -321,7 +334,7 @@ export default function HomePage() {
                 ))}
               </div>
 
-              {aiResult && (
+              {aiResult && analyzedQuery === query.trim() && activeMode !== 'SERVICE' && (
                 <div className="mt-4 max-w-2xl rounded-xl border border-[#34D399]/30 bg-white/[0.06] p-4 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="space-y-1">
                     <div className="font-bold text-[#34D399]">
@@ -333,13 +346,27 @@ export default function HomePage() {
                       ₺{Number(aiResult.suggestedBudgetMax).toLocaleString('tr-TR')}
                     </div>
                   </div>
-                  <Link
-                    href="/musteri"
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#34D399] px-3.5 py-2 font-bold text-[#090E1A] shrink-0"
-                  >
-                    Panelde Yayınla
-                    <ArrowUpRight className="h-3.5 w-3.5" />
-                  </Link>
+                  <div className="space-y-2">
+                    {(activeMode === 'REQUEST' || aiResult.recommendedModel === 'SERVICE_REQUEST') &&
+                      <LocationPicker city={draftCity} onCityChange={(city) => { setDraftCity(city); setDraftDistrict(''); }}
+                        district={draftDistrict} onDistrictChange={setDraftDistrict} allowGps={false} compact />}
+                    {draftError && <p role="alert" className="text-red-200">{draftError}</p>}
+                    <button type="button"
+                      onClick={() => {
+                        const kind = activeMode === 'REQUEST' || aiResult.recommendedModel === 'SERVICE_REQUEST' ? 'talep' : 'proje';
+                        if (kind === 'talep' && !draftCity) { setDraftError('İl seçin.'); return; }
+                        const ok = saveIntentDraft({
+                          kind, key: crypto.randomUUID(), categoryId: aiResult.categoryId || '',
+                          title: analyzedQuery.slice(0, 100), description: analyzedQuery,
+                          city: draftCity, district: draftDistrict.trim().slice(0, 100), createdAt: Date.now(),
+                        });
+                        if (!ok) { setDraftError('Tarayıcı taslağı saklayamadı. Bu sekmede depolamaya izin verin.'); return; }
+                        window.location.assign(kind === 'talep' ? REQUEST_CONTINUATION : PROJECT_CONTINUATION);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#34D399] px-3.5 py-2 font-bold text-[#090E1A]">
+                      Panelde Yayınla <ArrowUpRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 </div>
               )}
             </div>

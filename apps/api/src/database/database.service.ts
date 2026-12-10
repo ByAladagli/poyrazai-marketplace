@@ -268,6 +268,8 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
         created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );`,
+      `ALTER TABLE service_requests ADD COLUMN IF NOT EXISTS client_request_id UUID;`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS service_requests_customer_client_idx ON service_requests(customer_id,client_request_id);`,
       `CREATE TABLE IF NOT EXISTS request_matches (
         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
         request_id UUID NOT NULL REFERENCES service_requests(id) ON DELETE CASCADE,

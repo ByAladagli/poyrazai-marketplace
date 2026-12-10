@@ -23,7 +23,9 @@ export class ParseIntentDto {
   prompt!: string;
 }
 
-const CITY_LIST = ['İstanbul', 'Ankara', 'İzmir', 'Bursa', 'Antalya', 'Mardin', 'Midyat', 'Adana', 'Konya', 'Gaziantep'];
+const CITY_LIST = ['İstanbul', 'Ankara', 'İzmir', 'Bursa', 'Antalya', 'Mardin', 'Adana', 'Konya', 'Gaziantep'];
+
+const normalizeText = (value: string) => value.toLocaleLowerCase('tr-TR').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ı/g, 'i');
 
 @Injectable()
 export class CmsService {
@@ -63,27 +65,32 @@ export class CmsService {
 
   // AI Destekli Tek Cümleden İş / Talep Çözümleyici
   async parseIntent(prompt: string) {
-    const lower = prompt.toLowerCase();
-    const allCats = await this.dbService.db.select().from(categories);
+    const lower = normalizeText(prompt);
+    const allCats = await this.dbService.db.select().from(categories).where(eq(categories.isActive, true));
 
-    let matchedCategory = allCats[0] || null;
+    let matchedCategory = null as (typeof allCats)[number] | null;
     for (const c of allCats) {
-      const keywords = c.name.toLowerCase().split(/\s+/);
+      const keywords = normalizeText(c.name).split(/[^a-z0-9]+/);
       if (keywords.some((k) => k.length > 2 && lower.includes(k))) {
         matchedCategory = c;
         break;
       }
     }
 
-    if (lower.includes('logo') || lower.includes('afiş') || lower.includes('tasarım')) {
+    if (/\bklima\b/.test(lower)) {
+      const preferred = /\b(montaj|montaji|sokum)\b/.test(lower) ? 'klima-montaji'
+        : /\b(bakim|dolum)\b/.test(lower) ? 'klima-bakim' : 'klima-tesisat';
+      matchedCategory = allCats.find((c) => c.slug === preferred && c.categoryType === 'PHYSICAL')
+        || allCats.find((c) => c.slug === 'klima-tesisat' && c.categoryType === 'PHYSICAL') || null;
+    } else if (lower.includes('logo') || lower.includes('afis') || lower.includes('tasarim')) {
       matchedCategory = allCats.find((c) => c.slug.includes('grafik')) || matchedCategory;
-    } else if (lower.includes('site') || lower.includes('uygulama') || lower.includes('yazılım') || lower.includes('web')) {
+    } else if (lower.includes('site') || lower.includes('uygulama') || lower.includes('yazilim') || lower.includes('web')) {
       matchedCategory = allCats.find((c) => c.slug.includes('yazilim')) || matchedCategory;
-    } else if (lower.includes('klima') || lower.includes('tesisat') || lower.includes('kombi')) {
-      matchedCategory = allCats.find((c) => c.slug.includes('klima') || c.slug.includes('ev')) || matchedCategory;
+    } else if (/\b(tesisat|kombi)\b/.test(lower)) {
+      matchedCategory = allCats.find((c) => c.slug === 'klima-tesisat' && c.categoryType === 'PHYSICAL') || matchedCategory;
     }
 
-    const detectedCity = CITY_LIST.find((city) => lower.includes(city.toLowerCase())) || null;
+    const detectedCity = CITY_LIST.find((city) => new RegExp(`\\b${normalizeText(city)}\\b`).test(lower)) || null;
     const isPhysical = matchedCategory?.categoryType === 'PHYSICAL' || Boolean(detectedCity);
 
     return {

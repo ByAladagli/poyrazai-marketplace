@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  ConflictException,
   ForbiddenException,
   Get,
   Injectable,
@@ -13,7 +14,8 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { and, desc, eq, ne } from 'drizzle-orm';
-import { IsArray, IsInt, IsObject, IsOptional, IsString, IsUUID, Min } from 'class-validator';
+import { isDeepStrictEqual } from 'node:util';
+import { IsArray, IsInt, IsObject, IsOptional, IsString, IsUUID, MaxLength, Min } from 'class-validator';
 import { UserRole } from '@marketplace/shared';
 import { DatabaseService } from '../database/database.service';
 import {
@@ -33,17 +35,25 @@ export class CreateServiceRequestDto {
   @IsUUID()
   categoryId!: string;
 
+  @IsOptional()
+  @IsUUID()
+  clientRequestId?: string;
+
   @IsString()
+  @MaxLength(180)
   title!: string;
 
   @IsString()
+  @MaxLength(10000)
   description!: string;
 
   @IsString()
+  @MaxLength(100)
   city!: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(100)
   district?: string;
 
   @IsOptional()
@@ -80,12 +90,16 @@ export class RequestsService {
       .from(categories)
       .where(eq(categories.id, dto.categoryId))
       .limit(1);
-    if (!cat) throw new NotFoundException('Kategori bulunamadi.');
+    if (!cat?.isActive) throw new NotFoundException('Kategori bulunamadı.');
+    if (cat.categoryType !== 'PHYSICAL') throw new BadRequestException('Yerel hizmet için fiziksel bir kategori seçin.');
+    if (!dto.city.trim() || !dto.title.trim() || !dto.description.trim()) throw new BadRequestException('Şehir, başlık ve açıklama zorunludur.');
 
-    const [created] = await this.dbService.db
+    const { result, notified } = await this.dbService.db.transaction(async (tx) => {
+    const [created] = await tx
       .insert(serviceRequests)
       .values({
         customerId,
+        clientRequestId: dto.clientRequestId ?? null,
         categoryId: dto.categoryId,
         title: dto.title.trim(),
         description: dto.description,
@@ -95,10 +109,25 @@ export class RequestsService {
         mediaUrls: dto.mediaUrls || [],
         status: 'MATCHING',
       })
+      .onConflictDoNothing({target: [serviceRequests.customerId, serviceRequests.clientRequestId]})
       .returning();
+    if (!created) {
+      if (!dto.clientRequestId) throw new ConflictException('Talep zaten var.');
+      const [existing] = await tx.select().from(serviceRequests)
+        .where(and(eq(serviceRequests.customerId, customerId), eq(serviceRequests.clientRequestId, dto.clientRequestId))).limit(1);
+      if (!existing) throw new ConflictException('Talep kaydı bulunamadı.');
+      if (existing.categoryId !== dto.categoryId || existing.title !== dto.title.trim() ||
+        existing.description !== dto.description || existing.city !== dto.city.trim() ||
+        existing.district !== (dto.district?.trim() || null) ||
+        !isDeepStrictEqual(existing.answers, dto.answers || {}) || !isDeepStrictEqual(existing.mediaUrls, dto.mediaUrls || [])) {
+        throw new ConflictException('Bu işlem numarası başka bir taslak içeriği için kullanılmış.');
+      }
+      const matched = await tx.select({ id: requestMatches.id }).from(requestMatches).where(eq(requestMatches.requestId, existing.id));
+      return {result: {request: existing, matchedCount: matched.length}, notified: [] as string[]};
+    }
 
     // Armut Tarzı Eşleştirme Algoritması: Bölge + Uzmanlık + Puan + Tamamlanan İş
-    const candidates = await this.dbService.db
+    const candidates = await tx
       .select({
         userId: profiles.userId,
         city: profiles.city,
@@ -111,24 +140,24 @@ export class RequestsService {
       .innerJoin(userRoles, eq(userRoles.userId, profiles.userId))
       .where(and(eq(userRoles.role, UserRole.FREELANCER), ne(profiles.userId, customerId)));
 
-    const reqCity = dto.city.trim().toLowerCase();
-    const reqDistrict = dto.district?.trim().toLowerCase();
+    const reqCity = dto.city.trim().toLocaleLowerCase('tr-TR');
+    const reqDistrict = dto.district?.trim().toLocaleLowerCase('tr-TR');
 
     const matchedProviders: { providerId: string; score: number }[] = [];
 
     for (const c of candidates) {
-      const profileCityMatch = c.city?.toLowerCase() === reqCity;
+      const profileCityMatch = c.city?.toLocaleLowerCase('tr-TR') === reqCity;
       const areaMatch = (c.serviceAreas || []).some((area) => {
-        if (area.city.toLowerCase() !== reqCity) return false;
+        if (area.city.toLocaleLowerCase('tr-TR') !== reqCity) return false;
         if (!reqDistrict || !area.districts || area.districts.length === 0) return true;
-        return area.districts.some((d) => d.toLowerCase() === reqDistrict);
+        return area.districts.some((d) => d.toLocaleLowerCase('tr-TR') === reqDistrict);
       });
 
       if (!profileCityMatch && !areaMatch) continue;
 
       let score = 50;
       if (areaMatch) score += 20;
-      if (reqDistrict && c.district?.toLowerCase() === reqDistrict) score += 10;
+      if (reqDistrict && c.district?.toLocaleLowerCase('tr-TR') === reqDistrict) score += 10;
       score += Math.min(15, Math.round(Number(c.averageRating || 0) * 3));
       score += Math.min(5, c.completedJobsCount);
 
@@ -139,27 +168,29 @@ export class RequestsService {
     const topMatches = matchedProviders.slice(0, 20);
 
     if (topMatches.length > 0) {
-      await this.dbService.db.insert(requestMatches).values(
+      await tx.insert(requestMatches).values(
         topMatches.map((m) => ({
           requestId: created.id,
           providerId: m.providerId,
           matchScore: m.score,
         })),
       );
-      await this.notifications.notifyMany(
-        topMatches.map((m) => m.providerId),
-        {
-          title: 'Bölgenizde Yeni Hizmet Talebi',
-          body: `${created.city} — "${created.title}" için fiyat teklifi verebilirsiniz.`,
-          linkUrl: '/freelancer',
-        },
-      );
     }
 
-    return {
-      request: created,
-      matchedCount: topMatches.length,
-    };
+    return { result: { request: created, matchedCount: topMatches.length }, notified: topMatches.map((m) => m.providerId) };
+    });
+    if (notified.length > 0) {
+      try {
+        await this.notifications.notifyMany(notified, {
+          title: 'Bölgenizde Yeni Hizmet Talebi',
+          body: `${result.request.city} — "${result.request.title}" için fiyat teklifi verebilirsiniz.`,
+          linkUrl: '/freelancer',
+        });
+      } catch {
+        // The request and matches are durable; restarting the write would send duplicates.
+      }
+    }
+    return result;
   }
 
   async myRequests(customerId: string) {
