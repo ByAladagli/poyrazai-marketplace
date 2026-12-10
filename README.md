@@ -69,3 +69,9 @@ Benzer ölçeklenebilir **pazaryeri (marketplace), SaaS, özel web yazılımı, 
 - Hizmetler: **[https://mehmethilmiozkan.com/tr/hizmetler](https://mehmethilmiozkan.com/tr/hizmetler)**
 - Proje Teklifi Al: **[https://mehmethilmiozkan.com/tr/proje-teklifi](https://mehmethilmiozkan.com/tr/proje-teklifi)**
 - Ücretsiz Web Güvenlik & SEO Araçları: **[https://mehmethilmiozkan.com/tr/araclar](https://mehmethilmiozkan.com/tr/araclar)**
+
+---
+
+## Hizmet pazaryeri sitesi yaptırmak isteyenler için
+
+Müşterinin iş talebi açtığı, ustanın veya freelancer’ın teklif verdiği bir hizmet pazaryeri sitesi için PoyrazAI bir proje örneği. Ürün satışı yapılan bir mağaza değil; iş ilanı, hizmet teklifi ve müşteriyle hizmet sağlayıcısını buluşturma üzerine kurulu. [Özel yazılım projesi için teklif](https://mehmethilmiozkan.com/tr/proje-teklifi) sayfasına bakabilirsiniz.
